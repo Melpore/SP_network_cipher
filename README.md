@@ -146,7 +146,11 @@ I believe that asymmetric encryption is better than symmetric encryption such as
 ## How to run 
 - **Clone the repository**
 ```bash
-https://github.com/melpore/SP_network_cipher/
+git clone https://github.com/Melpore/SP_network_cipher.git
+```
+- **Install the two libraries the program needs (numpy and sympy)**
+```bash
+pip install -r requirements.txt
 ```
 Run the python program.  
 Follow the instructions.  

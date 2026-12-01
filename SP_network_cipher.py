@@ -8,15 +8,14 @@ from sympy import Matrix
 
 README = "This is a program designed to encrypt a message of up "\
          "to 10,000 characters using a substitution - permutation\n"\
-         "network using a symmetric pass code. All numbers and English" \
-         "alphabet characters as well a space and the symbols @#$%^&*()-_ " \
-         "can be used. All other characters will be ignored. \n" \
-         "You will need to set three pass codes to encrypt the message." \
-         "The program can assign a random pass code. /n All lower case" \
-         "characters text and codes will be converted to upper case. \n" \
-         "The decoded message may contain up to nine random characters" \
-         "at the end of the message.\n Just follow the instructions in " \
-         "the menu"
+         "network using a symmetric pass code. All numbers and English " \
+         "alphabet characters as well as a space and the symbols " \
+         "!@#$%^&*()-_ can be used. All other characters will be ignored.\n" \
+         "You will need to set three pass codes to encrypt the message. " \
+         "The program can assign a random pass code.\nAll lower case " \
+         "characters in the text and codes will be converted to upper case.\n" \
+         "The decoded message will end with a space and up to ten random " \
+         "characters.\nJust follow the instructions in the menu."
 
 HELP = """
 Type `encrypt` to encrypt a message.
@@ -64,14 +63,13 @@ def validate_code(user_defined, used_codes):
         error = ""
         code = input(user_defined).strip().upper()
         if len(code) > 12 or len(code) < 6:
-            error += "The pass code should be 6 and 12 characters.\n"
+            error += "The pass code should be between 6 and 12 characters.\n"
         if any([c not in REFERENCE_LIST for c in code]):
             error += "Invalid character used.\n"
         if code in used_codes:
             error += "Code is already used.\n"
-        duplicate_check = code[:]
-        duplicate_check = sorted(duplicate_check)
-        if duplicate_check[0] == duplicate_check[-1]:
+        # set() of an empty code is empty, so an empty entry no longer crashes
+        if len(set(code)) == 1:
             error += "Code cannot consist of only one letter.\n"
         if not error:
             used_codes.append(code)
@@ -111,9 +109,11 @@ def setplaintext():
                           "10,000 with spaces are allowed): ")
         error = ""
         if len(plaintext) > 10000:
-            error += "Your message is too long."
+            error += "Your message is too long.\n"
         if "?" in plaintext:
-            error += "'?' cannot be used"
+            error += "'?' cannot be used.\n"
+        if not _substitute(plaintext.upper()):
+            error += "The message has no characters that can be encrypted.\n"
         if not error:
             return plaintext
         print(error)
@@ -122,13 +122,15 @@ def setplaintext():
 def validdate_message(message):
     """
     Checks that the encrypted message is a multiple of 24
-    (excluding the added spaces) and only contains valid letters
+    (excluding spaces and line breaks) and only contains valid letters
     """
-    added_spaces = len(message) // 6
-    if (len(message) - added_spaces) % 24 != 0:
+    # Ignores all spaces and line breaks, so a message pasted with extra
+    # or missing spaces is still accepted
+    letters = "".join(message.split())
+    if not letters or len(letters) % 24 != 0:
         return False
-    for c in message:
-        if c not in CODE_LETTER and c != ' ':
+    for c in letters:
+        if c not in CODE_LETTER:
             return False
     return True
 
@@ -148,11 +150,12 @@ def _substitute(text, spaces=True):
 
 def _add_random(ciphertext):
     """
-    Add random letters to the end of the plaintext until the message
-    length is a multiple of 10
+    Adds a space and then random letters to the end of the plaintext until
+    the message length is a multiple of 10
     """
-    if len(ciphertext) % 10 != 0:
-        ciphertext += "?"
+    # At least one random letter is always added, so the same message with
+    # the same pass codes never gives the same ciphertext twice
+    ciphertext += "?" + choice(REFERENCE_LIST)
     while len(ciphertext) % 10 != 0:
         ciphertext += choice(REFERENCE_LIST)
     return ciphertext
@@ -162,9 +165,9 @@ def _add_two_random(ciphertext):
     """Adds two random letters for every 10 characters"""
     temp_word = ""
     for j in range(len(ciphertext) // 10):
-        temp_word += ("^" +
+        temp_word += (choice(REFERENCE_LIST) +
                       ciphertext[j * 10: j * 10 + 10] +
-                      "^")
+                      choice(REFERENCE_LIST))
     ciphertext = temp_word
     return ciphertext
 
@@ -180,13 +183,12 @@ def _remove_two_random(ciphertext):
 
 def setencryptedtext():
     """Prompts for encrypted text."""
-    encrypted = ""
-    while not encrypted:
-        encrypted = input("\nType in the encrypted message: ")
-        if validdate_message(encrypted) is False:
-            encrypted = ""
-            print("Invalid code, try again")
-    return encrypted
+    while True:
+        # Accepts a message pasted in lower case or with extra spaces
+        encrypted = input("\nType in the encrypted message: ").strip().upper()
+        if validdate_message(encrypted):
+            return encrypted
+        print("Invalid code, try again")
 
 
 def _rearrangement(code1, code2, code3):
