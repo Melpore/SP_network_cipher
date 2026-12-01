@@ -2,9 +2,13 @@
 # Contains a Vigenere cipher, Hill cipher, column transposition, \
 # chain addition, ADFGVX-type array cipher and other permutation ciphers.
 
+import hashlib
+import hmac
+from getpass import getpass
 from numpy import array
 from secrets import choice
 from sympy import Matrix
+from zxcvbn import zxcvbn
 
 README = "This is a program designed to encrypt a message of up "\
          "to 10,000 characters using a substitution - permutation\n"\
@@ -14,8 +18,11 @@ README = "This is a program designed to encrypt a message of up "\
          "You will need to set three pass codes to encrypt the message. " \
          "The program can assign a random pass code.\nAll lower case " \
          "characters in the text and codes will be converted to upper case.\n" \
-         "The decoded message will end with a space and up to ten random " \
-         "characters.\nJust follow the instructions in the menu."
+         "When you type in your own pass codes, your typing is hidden and " \
+         "each new code must be typed twice. Codes that are too easy to " \
+         "guess will not be accepted.\nIf a pass code is wrong or the " \
+         "message has been changed, the program will warn you.\n" \
+         "Just follow the instructions in the menu."
 
 HELP = """
 Type `encrypt` to encrypt a message.
@@ -49,6 +56,14 @@ CODE_LIST = [
 ]
 CODE_LETTER = ["A", "M", "N", "W", "V", "X", "Z"]
 REFERENCE_LEN = len(REFERENCE_LIST)
+# All characters except '?' (which stands for a space). Used for the check
+# value and the random padding, so the last '?' always marks the padding
+NO_SPACE_LIST = [c for c in REFERENCE_LIST if c != "?"]
+CHECK_LEN = 8
+# The three pass codes together must take at least this many guesses,
+# which is about a million years on average at a billion guesses a second
+MIN_GUESSES_LOG10 = 23
+STRENGTH_WORDS = ["very weak", "weak", "fair", "strong", "very strong"]
 HILL_CODE = array([
     49, 34, 31, 5, 3, 21, 17, 18,
     13, 8, 19, 44, 17, 28, 34, 28
@@ -57,11 +72,14 @@ HILL_MATRIX = HILL_CODE.reshape(4, 4)
 HILL_MATRIX_INV = array(Matrix(HILL_MATRIX).inv_mod(REFERENCE_LEN))
 
 
-def validate_code(user_defined, used_codes):
-    """Validates user input codes."""
+def validate_code(user_defined, used_codes, new_code=False):
+    """
+    Validates user input codes. The typing is hidden, so new codes
+    (for encryption) are typed twice and checked for very weak codes.
+    """
     while True:
         error = ""
-        code = input(user_defined).strip().upper()
+        code = getpass(user_defined).strip().upper()
         if len(code) > 12 or len(code) < 6:
             error += "The pass code should be between 6 and 12 characters.\n"
         if any([c not in REFERENCE_LIST for c in code]):
@@ -71,22 +89,80 @@ def validate_code(user_defined, used_codes):
         # set() of an empty code is empty, so an empty entry no longer crashes
         if len(set(code)) == 1:
             error += "Code cannot consist of only one letter.\n"
+        if new_code and not error:
+            # Rejects common passwords, sequences and codes very similar
+            # to the codes already typed in
+            result = zxcvbn(code, user_inputs=[c.lower() for c in used_codes])
+            if result["score"] == 0:
+                error += "This pass code is far too easy to guess. "
+                error += result["feedback"]["warning"] + "\n"
+        if new_code and not error:
+            if getpass("Type the same pass code again: ").strip().upper() \
+                    != code:
+                error += "The two pass codes did not match.\n"
         if not error:
             used_codes.append(code)
             return code
         print(error)
 
 
-def owncode():
-    """Prompts for pass codes and validates them."""
-    print("\nThe pass code must be between 6 and 12 characters:")
-    codes = []
-    usedCodes = []
-    for i in range(3):
-        temp = f"Please type in your pass code {i + 1}: "
-        codes.append(validate_code(temp, usedCodes))
-        usedCodes.append(codes[-1])
-    return codes
+def owncode(new_codes=False):
+    """
+    Prompts for pass codes and validates them.
+    New codes (for encryption) must be hard to guess when taken together.
+    Returns None if the user chooses to go back.
+    """
+    print("\nThe pass code must be between 6 and 12 characters.")
+    print("Your typing will be hidden.")
+    while True:
+        codes = []
+        usedCodes = []
+        for i in range(3):
+            temp = f"Please type in your pass code {i + 1}: "
+            codes.append(validate_code(temp, usedCodes, new_codes))
+        if not new_codes:
+            return codes
+        weak_message = _check_strength(codes)
+        if not weak_message:
+            return codes
+        print(weak_message)
+        if input("Press Enter to try again or type `b` to go back: ") \
+                .strip().lower() == "b":
+            return None
+
+
+def _check_strength(codes):
+    """
+    Estimates how many guesses it would take to find all three pass codes.
+    Returns a message if they are too easy to guess, otherwise "".
+    """
+    results = [zxcvbn(code) for code in codes]
+    total_log10 = sum(result["guesses_log10"] for result in results)
+    if total_log10 >= MIN_GUESSES_LOG10:
+        return ""
+    seconds = 10 ** total_log10 / 2 / 1e9
+    message = ("\nThese pass codes are too easy to guess. Someone trying a "
+               "billion guesses a second could find all three in about "
+               f"{_duration(seconds)}.\n")
+    for i, result in enumerate(results):
+        message += f"Pass code {i + 1}: {STRENGTH_WORDS[result['score']]}. "
+        message += result["feedback"]["warning"] + "\n"
+    message += ("Use longer codes, mix in numbers and symbols, and avoid "
+                "words, names and dates. For the strongest codes, go back "
+                "and choose `autocode`.")
+    return message
+
+
+def _duration(seconds):
+    """Describes a number of seconds in words."""
+    for unit, size in (("years", 3.156e7), ("days", 86400),
+                       ("hours", 3600), ("minutes", 60)):
+        if seconds >= size:
+            amount = f"{seconds / size:,.0f}"
+            if amount == "1":
+                unit = unit[:-1]
+            return f"{amount} {unit}"
+    return "less than a minute"
 
 
 def autocode():
@@ -155,10 +231,27 @@ def _add_random(ciphertext):
     """
     # At least one random letter is always added, so the same message with
     # the same pass codes never gives the same ciphertext twice
-    ciphertext += "?" + choice(REFERENCE_LIST)
+    # The random letters never include '?', so the last '?' marks the start
+    # of the padding when decrypting
+    ciphertext += "?" + choice(NO_SPACE_LIST)
     while len(ciphertext) % 10 != 0:
-        ciphertext += choice(REFERENCE_LIST)
+        ciphertext += choice(NO_SPACE_LIST)
     return ciphertext
+
+
+def _check_value(codes, text):
+    """
+    Creates a check value from the message and the pass codes.
+    Any change to the message or the codes gives a different check value.
+    """
+    key = "\n".join(codes).encode()
+    digest = hmac.new(key, text.encode(), hashlib.sha256).digest()
+    number = int.from_bytes(digest, "big")
+    check = ""
+    for _ in range(CHECK_LEN):
+        number, index = divmod(number, len(NO_SPACE_LIST))
+        check += NO_SPACE_LIST[index]
+    return check
 
 
 def _add_two_random(ciphertext):
@@ -760,6 +853,10 @@ def encrypt(codes, plaintext):
     ciphertext = plaintext.upper()
     ciphertext = _substitute(ciphertext)
 
+    # Adds a check value, so that decryption can tell whether the pass codes
+    # are right and the message has not been changed
+    ciphertext += _check_value(codes, ciphertext)
+
     # Adds a space character and then random characters as needed until
     # there is a multiple of 10 characters
     ciphertext = _add_random(ciphertext)
@@ -904,6 +1001,26 @@ def decrypt(codes, ciphertext):
     return plaintext
 
 
+def decrypt_and_verify(codes, ciphertext):
+    """
+    Decrypts the ciphertext and checks the check value.
+    Returns the message and whether the check value was correct.
+    If it was not, the full decrypted text is returned instead.
+    """
+    decrypted = decrypt(codes, ciphertext)
+    # Spaces were '?' when the check value was made. The check value and
+    # the random padding never contain '?', so the last one marks the
+    # start of the padding
+    text = decrypted.replace(" ", "?")
+    end = text.rfind("?")
+    message = text[:end - CHECK_LEN]
+    check = text[end - CHECK_LEN:end]
+    if end >= CHECK_LEN and \
+            hmac.compare_digest(check, _check_value(codes, message)):
+        return _reinstate_space(message), True
+    return decrypted, False
+
+
 def test():
     """Automatically checks whether the program is working correctly"""
     # Use autocode or input your own code
@@ -912,10 +1029,9 @@ def test():
     # Only use valid uppercase characters for this test
     plaintext = 'HELLO WORLD!'
     ciphertext = encrypt(codes, plaintext)
-    decrypted_plaintext = decrypt(codes, ciphertext)
+    decrypted_plaintext, verified = decrypt_and_verify(codes, ciphertext)
     print(decrypted_plaintext)
-    decrypted_plaintext = decrypted_plaintext[:len(plaintext)]
-    if plaintext == decrypted_plaintext:
+    if verified and plaintext == decrypted_plaintext:
         print("Correct encryption")
     else:
         print("Wrong encryption")
@@ -940,7 +1056,10 @@ def main():
                     print(f"\nYour encrypted message is:\n{encrypted}")
                     break
                 elif user_input_second == "owncode":
-                    encrypted = encrypt(owncode(), setplaintext())
+                    codes = owncode(new_codes=True)
+                    if codes is None:
+                        continue
+                    encrypted = encrypt(codes, setplaintext())
                     print(f"\nYour encrypted message is:\n{encrypted}")
                     break
                 elif user_input_second == "b":
@@ -950,8 +1069,15 @@ def main():
                 else:
                     print("\nInvalid syntax.")
         elif user_input == "decrypt":
-            decrypted = decrypt(owncode(), setencryptedtext())
-            print(f"Your decrypted message is:\n{decrypted}")
+            decrypted, verified = decrypt_and_verify(owncode(),
+                                                     setencryptedtext())
+            if verified:
+                print(f"\nYour decrypted message is:\n{decrypted}")
+            else:
+                print("\nWarning: this message could not be checked. Either "
+                      "a pass code is wrong, the message has been changed, or "
+                      "it was encrypted with an older version of this "
+                      f"program.\nThe decrypted text is:\n{decrypted}")
         elif user_input == "readme":
             print(README)
         elif user_input == "q":
